@@ -6,11 +6,20 @@ const fs = require('fs');
 const { isAutoStartEnabled, setAutoStart } = require('./autostart');
 const { initUpdater } = require('./updater');
 
+const WINDOW_MAX_W = 640;
+const WINDOW_MAX_H = 450;
+
 let mainWindow = null;
 let coreProcess = null;
 let isHiddenManually = false;
 let isCurrentlyIgnoring = true;
 let selectedDisplayId = null;
+
+let windowLayout = {
+  xPct: 50,
+  yPct: 0,
+  isPositioningMode: false
+};
 
 let islandBounds = {
   left: null,
@@ -31,16 +40,38 @@ function getTargetDisplay() {
   return screen.getPrimaryDisplay();
 }
 
-function syncWindowToDisplay() {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
+function computeWindowBounds() {
   const target = getTargetDisplay();
   const area = target.workArea || target.bounds;
-  mainWindow.setBounds({
-    x: area.x,
-    y: area.y,
-    width: area.width,
-    height: area.height
-  });
+  if (windowLayout.isPositioningMode) {
+    return {
+      x: area.x,
+      y: area.y,
+      width: area.width,
+      height: area.height
+    };
+  }
+  const winW = Math.min(WINDOW_MAX_W, area.width);
+  const winH = Math.min(WINDOW_MAX_H, area.height);
+  const xPct = Math.max(0, Math.min(100, Number(windowLayout.xPct ?? 50)));
+  const yPct = Math.max(0, Math.min(100, Number(windowLayout.yPct ?? 0)));
+  const x = area.x + Math.round((xPct / 100) * Math.max(0, area.width - winW));
+  const y = area.y + Math.round((yPct / 100) * Math.max(0, area.height - winH));
+  return { x, y, width: winW, height: winH };
+}
+
+function syncWindowToDisplay() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const next = computeWindowBounds();
+  const cur = mainWindow.getBounds();
+  if (
+    cur.x !== next.x ||
+    cur.y !== next.y ||
+    cur.width !== next.width ||
+    cur.height !== next.height
+  ) {
+    mainWindow.setBounds(next);
+  }
 }
 
 function getCorePath() {
@@ -110,20 +141,21 @@ function sendToCore(payload) {
 }
 
 function createWindow() {
-  const targetDisplay = getTargetDisplay();
-  const area = targetDisplay.workArea || targetDisplay.bounds;
+  const initialBounds = computeWindowBounds();
 
   mainWindow = new BrowserWindow({
-    width: area.width,
-    height: area.height,
-    x: area.x,
-    y: area.y,
+    width: initialBounds.width,
+    height: initialBounds.height,
+    x: initialBounds.x,
+    y: initialBounds.y,
     backgroundColor: '#00000000',
     transparent: true,
     frame: false,
     alwaysOnTop: true,
     skipTaskbar: true,
     resizable: false,
+    minimizable: false,
+    maximizable: false,
     hasShadow: false,
     focusable: true,
     webPreferences: {
@@ -133,6 +165,10 @@ function createWindow() {
       backgroundThrottling: false,
       devTools: false
     }
+  });
+
+  mainWindow.on('minimize', (e) => {
+    e.preventDefault();
   });
 
   mainWindow.setAlwaysOnTop(true, 'screen-saver');
@@ -190,27 +226,23 @@ function createWindow() {
 
     let isInside = false;
     if (typeof islandBounds.left === 'number' && typeof islandBounds.top === 'number') {
-      const padX = 36;
-      const padY = 28;
-      const left = winBounds.x + islandBounds.left - padX;
-      const top = winBounds.y + islandBounds.top - padY;
-      const right = winBounds.x + islandBounds.left + islandBounds.width + padX;
-      const bottom = winBounds.y + islandBounds.top + Math.max(islandBounds.height, 44) + padY;
+      const pad = 16;
+      const left = winBounds.x + islandBounds.left - pad;
+      const top = winBounds.y + islandBounds.top - pad;
+      const right = winBounds.x + islandBounds.left + islandBounds.width + pad;
+      const bottom = winBounds.y + islandBounds.top + Math.max(islandBounds.height, 44) + pad;
       isInside = cursor.x >= left && cursor.x <= right && cursor.y >= top && cursor.y <= bottom;
     } else {
-      const target = getTargetDisplay();
-      const screenCenterX = target.bounds.x + target.bounds.width / 2;
-      const totalWidth = islandBounds.callActive ? islandBounds.width + 200 : islandBounds.width;
-      const left = screenCenterX - (totalWidth / 2) - 40;
-      const right = screenCenterX + (totalWidth / 2) + 40;
-      const bottom = target.bounds.y + Math.max(islandBounds.height, 55) + 35;
-      isInside = cursor.x >= left && cursor.x <= right && cursor.y >= target.bounds.y && cursor.y <= bottom;
+      isInside =
+        cursor.x >= winBounds.x &&
+        cursor.x <= winBounds.x + winBounds.width &&
+        cursor.y >= winBounds.y &&
+        cursor.y <= winBounds.y + winBounds.height;
     }
 
-    if (isInside && isCurrentlyIgnoring) {
-      isCurrentlyIgnoring = false;
-      mainWindow.setIgnoreMouseEvents(false);
-    } else if (!isInside && !isCurrentlyIgnoring) {
+    // Only enforce pass-through when cursor leaves the island bounds (safety net).
+    // Entering is handled immediately by renderer mousemove so we never oscillate WS_EX_TRANSPARENT!
+    if (!isInside && !isCurrentlyIgnoring) {
       isCurrentlyIgnoring = true;
       mainWindow.setIgnoreMouseEvents(true, { forward: true });
     }
@@ -269,6 +301,24 @@ app.whenReady().then(() => {
   ipcMain.on('update-island-bounds', (event, bounds) => {
     if (bounds) {
       islandBounds = { ...islandBounds, ...bounds };
+      const nextX = typeof bounds.xPct === 'number' ? bounds.xPct : windowLayout.xPct;
+      const nextY = typeof bounds.yPct === 'number' ? bounds.yPct : windowLayout.yPct;
+      const nextPosMode = typeof bounds.isPositioningMode === 'boolean'
+        ? bounds.isPositioningMode
+        : windowLayout.isPositioningMode;
+
+      if (
+        nextX !== windowLayout.xPct ||
+        nextY !== windowLayout.yPct ||
+        nextPosMode !== windowLayout.isPositioningMode
+      ) {
+        windowLayout = {
+          xPct: nextX,
+          yPct: nextY,
+          isPositioningMode: nextPosMode
+        };
+        syncWindowToDisplay();
+      }
     }
   });
 

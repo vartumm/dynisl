@@ -420,18 +420,32 @@ export default function App() {
     edgeMargin: settings.edgeMargin ?? 12
   });
 
-  // Sync exact island bounds, callActive, isHidden, isDragging to main process
+  // Sync exact island bounds, window placement, callActive, isHidden, isDragging to main process
   useEffect(() => {
     window.dynislAPI?.updateIslandBounds({
       left: islandCoords.left,
       top: islandCoords.top,
       width: totalWidth,
       height: totalHeight,
+      xPct: normPos.xPct,
+      yPct: normPos.yPct,
+      isPositioningMode,
       callActive: showCallMini,
       isHidden,
       isDragging: isDraggingPosition
     });
-  }, [islandCoords.left, islandCoords.top, totalWidth, totalHeight, showCallMini, isHidden, isDraggingPosition]);
+  }, [
+    islandCoords.left,
+    islandCoords.top,
+    totalWidth,
+    totalHeight,
+    normPos.xPct,
+    normPos.yPct,
+    isPositioningMode,
+    showCallMini,
+    isHidden,
+    isDraggingPosition
+  ]);
 
   // Direct on-screen drag handlers when isPositioningMode is active
   const handleStartPositionDrag = (e) => {
@@ -526,13 +540,18 @@ export default function App() {
     return () => window.removeEventListener('mousemove', handleMouseMove);
   }, [isHidden, isDraggingPosition]);
 
-  const getHiddenTransform = () => {
-    if (!isHidden) return 'translate(0px, 0px)';
-    if (normPos.yPct <= 35) return `translate(0px, -${islandCoords.top + totalHeight + 80}px)`;
-    if (normPos.yPct >= 65) return `translate(0px, ${stageSize.height - islandCoords.top + 80}px)`;
-    if (normPos.xPct < 50) return `translate(-${islandCoords.left + totalWidth + 80}px, 0px)`;
-    return `translate(${stageSize.width - islandCoords.left + 80}px, 0px)`;
+  const anchorX = islandCoords.marginX + (normPos.xPct / 100) * Math.max(0, stageSize.width - islandCoords.marginX * 2);
+  const anchorY = islandCoords.marginTop + (normPos.yPct / 100) * Math.max(0, stageSize.height - islandCoords.marginTop - (settings.edgeMargin ?? 12));
+
+  const getHiddenOffset = () => {
+    if (!isHidden) return { x: 0, y: 0 };
+    if (normPos.yPct <= 35) return { x: 0, y: -(islandCoords.top + totalHeight + 80) };
+    if (normPos.yPct >= 65) return { x: 0, y: stageSize.height - islandCoords.top + 80 };
+    if (normPos.xPct < 50) return { x: -(islandCoords.left + totalWidth + 80), y: 0 };
+    return { x: stageSize.width - islandCoords.left + 80, y: 0 };
   };
+
+  const hiddenOff = getHiddenOffset();
 
   return (
     <div className="island-stage">
@@ -540,17 +559,17 @@ export default function App() {
       <div
         style={{
           position: 'absolute',
-          left: `${islandCoords.left}px`,
-          top: `${islandCoords.top}px`,
+          left: `${anchorX}px`,
+          top: `${anchorY}px`,
           display: 'flex',
           flexDirection: callOnLeft ? 'row-reverse' : 'row',
           alignItems: isTopAnchored ? 'flex-start' : 'center',
           justifyContent: 'center',
-          transform: getHiddenTransform(),
+          transform: `translate(calc(${-normPos.xPct}% + ${hiddenOff.x}px), calc(${-normPos.yPct}% + ${hiddenOff.y}px))`,
           opacity: isHidden ? 0 : 1,
           transition: isDraggingPosition
             ? 'none'
-            : 'left 0.42s cubic-bezier(0.22, 1.25, 0.36, 1), top 0.42s cubic-bezier(0.22, 1.25, 0.36, 1), transform 0.44s cubic-bezier(0.22, 1.25, 0.36, 1), opacity 0.25s ease',
+            : 'transform 0.44s cubic-bezier(0.22, 1.25, 0.36, 1), opacity 0.25s ease',
           pointerEvents: isHidden ? 'none' : 'auto'
         }}
       >

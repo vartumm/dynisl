@@ -107,8 +107,8 @@ namespace DynislCore
                 int w = rc.Right - rc.Left;
                 int h = rc.Bottom - rc.Top;
 
-                // Telegram / AyuGram notification popups have width between 240 and 460, and height between 40 and 160
-                if (w >= 240 && w <= 460 && h >= 40 && h <= 160)
+                // Telegram / AyuGram notification popups (scaled across 100%-200% DPI)
+                if (w >= 220 && w <= 700 && h >= 36 && h <= 240)
                 {
                     // Suppress Telegram's native popup immediately from screen ("отбираем" уведомление у Телеграма)
                     ShowWindow(hWnd, SW_HIDE);

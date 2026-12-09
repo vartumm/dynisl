@@ -13,8 +13,18 @@ namespace DynislCore
         private static bool _lastMute = false;
         private static bool _lastInCall = false;
 
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+
         static async Task Main(string[] args)
         {
+            try
+            {
+                // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 = -4
+                SetProcessDpiAwarenessContext(new IntPtr(-4));
+            }
+            catch { }
+
             Console.InputEncoding = Encoding.UTF8;
             Console.OutputEncoding = Encoding.UTF8;
 

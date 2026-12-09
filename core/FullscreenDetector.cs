@@ -1,9 +1,7 @@
 using System;
 using System.Diagnostics;
-using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Windows.Forms;
 
 namespace DynislCore
 {
@@ -16,6 +14,15 @@ namespace DynislCore
             public int Top;
             public int Right;
             public int Bottom;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MONITORINFO
+        {
+            public int cbSize;
+            public RECT rcMonitor;
+            public RECT rcWork;
+            public uint dwFlags;
         }
 
         [DllImport("user32.dll")]
@@ -36,8 +43,25 @@ namespace DynislCore
         [DllImport("user32.dll")]
         private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
 
+        [DllImport("user32.dll")]
+        private static extern bool IsZoomed(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern bool IsIconic(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
+
+        [DllImport("user32.dll")]
+        private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
+
         private const int GWL_STYLE = -16;
         private const int WS_CAPTION = 0x00C00000;
+        private const uint MONITOR_DEFAULTTONEAREST = 2;
+        private const int DWMWA_CLOAKED = 14;
 
         public static bool IsForegroundFullscreen()
         {
@@ -46,15 +70,26 @@ namespace DynislCore
                 IntPtr fg = GetForegroundWindow();
                 if (fg == IntPtr.Zero) return false;
                 if (fg == GetShellWindow()) return false;
+                if (IsIconic(fg)) return false;
 
-                // Check process name - never hide for own app or explorer
+                // Maximized desktop windows (e.g. Chrome/Edge/Discord/Telegram even with auto-hide taskbar)
+                // should never be treated as exclusive/borderless fullscreen games.
+                if (IsZoomed(fg)) return false;
+
+                if (DwmGetWindowAttribute(fg, DWMWA_CLOAKED, out int cloaked, sizeof(int)) == 0 && cloaked != 0)
+                    return false;
+
+                // Check process name - never hide for own app or Windows shell
                 GetWindowThreadProcessId(fg, out uint pid);
                 if (pid > 0)
                 {
                     try
                     {
-                        string pName = Process.GetProcessById((int)pid).ProcessName.ToLowerInvariant();
-                        if (pName.Contains("electron") || pName.Contains("dynisl") || pName == "explorer")
+                        using var proc = Process.GetProcessById((int)pid);
+                        string pName = proc.ProcessName.ToLowerInvariant();
+                        if (pName.Contains("electron") || pName.Contains("dynisl") ||
+                            pName == "explorer" || pName == "searchhost" ||
+                            pName == "startmenuexperiencehost" || pName == "shellexperiencehost")
                             return false;
                     }
                     catch { }
@@ -63,10 +98,9 @@ namespace DynislCore
                 StringBuilder className = new StringBuilder(256);
                 GetClassName(fg, className, 256);
                 string cls = className.ToString();
-                if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd")
-                    return false;
-
-                if (!GetWindowRect(fg, out RECT rect))
+                if (cls == "Progman" || cls == "WorkerW" || cls == "Shell_TrayWnd" ||
+                    cls == "Shell_SecondaryTrayWnd" || cls == "NotifyIconOverflowWindow" ||
+                    cls == "Windows.UI.Core.CoreWindow")
                     return false;
 
                 int style = GetWindowLong(fg, GWL_STYLE);
@@ -77,18 +111,20 @@ namespace DynislCore
                     return false;
                 }
 
-                // Check if window covers any screen completely
-                foreach (Screen s in Screen.AllScreens)
-                {
-                    if (rect.Left <= s.Bounds.Left &&
-                        rect.Top <= s.Bounds.Top &&
-                        rect.Right >= s.Bounds.Right &&
-                        rect.Bottom >= s.Bounds.Bottom)
-                    {
-                        // True borderless fullscreen game or F11 video!
-                        return true;
-                    }
-                }
+                if (!GetWindowRect(fg, out RECT rect))
+                    return false;
+
+                // Compare against the physical bounds of the monitor hosting the foreground window
+                IntPtr hMon = MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
+                if (hMon == IntPtr.Zero) return false;
+
+                MONITORINFO mi = new MONITORINFO { cbSize = Marshal.SizeOf<MONITORINFO>() };
+                if (!GetMonitorInfo(hMon, ref mi)) return false;
+
+                return rect.Left <= mi.rcMonitor.Left &&
+                       rect.Top <= mi.rcMonitor.Top &&
+                       rect.Right >= mi.rcMonitor.Right &&
+                       rect.Bottom >= mi.rcMonitor.Bottom;
             }
             catch { }
 
