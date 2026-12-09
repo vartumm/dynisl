@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
+import { Move, Check } from 'lucide-react';
 import IslandBezelConnector from './IslandBezelConnector';
 import IdleView from './IdleView';
 import MusicPlayerView from './MusicPlayerView';
@@ -43,86 +44,43 @@ export default function MainIsland({
   onDropFiles,
   isMusicPlaying,
   isLyricsOpen,
-  setIsLyricsOpen
+  setIsLyricsOpen,
+  islandDims,
+  isTopAnchored = true,
+  offsetY = 7,
+  settingsTab,
+  onChangeSettingsTab,
+  isPositioningMode = false,
+  isDraggingPosition = false,
+  normPos,
+  onStartPositionDrag,
+  onEnterPositioningMode,
+  onExitPositioningMode
 }) {
   const [isDragOver, setIsDragOver] = useState(false);
   const [magneticPull, setMagneticPull] = useState({ x: 0, y: 0 });
   const islandRef = useRef(null);
 
-  // Dynamic dimensions based on active view and state
-  let width = 270;
-  let height = 38;
-  let borderRadius = '20px'; // Smooth pill base: starts from natural half-height (19-20px) to eliminate corner jerking!
+  const width = islandDims?.width ?? 250;
+  const height = islandDims?.height ?? 38;
+  const borderRadius = islandDims?.borderRadius ?? '20px';
+  const isExpanded = height > 55;
 
-  if (currentNotification) {
-    width = 420;
-    height = 60;
-    borderRadius = '28px';
-  } else if (layoutFixData) {
-    width = 350;
-    height = 40;
-    borderRadius = '20px';
-  } else if (activeView === 'idle') {
-    if (musicInfo?.HasSession && !musicInfo?.IsAd) {
-      if (karaokeState?.hasLyrics || currentLyricLine || isMusicPlaying) {
-        width = 470; // Generous comfortable width for live karaoke in collapsed view
-        height = 40;
-      } else {
-        width = 330;
-        height = 40;
-      }
-    } else {
-      width = 250;
-      height = 38;
-    }
-    borderRadius = '20px';
-  } else if (activeView === 'music') {
-    if (isLyricsOpen) {
-      width = 460;
-      height = 360;
-      borderRadius = '28px';
-    } else {
-      width = 440;
-      height = 220;
-      borderRadius = '28px';
-    }
-  } else if (activeView === 'clipboard') {
-    width = 480;
-    height = 360;
-    borderRadius = '28px';
-  } else if (activeView === 'files') {
-    width = 490;
-    height = 330;
-    borderRadius = '28px';
-  } else if (activeView === 'notifications') {
-    width = 460;
-    height = 360;
-    borderRadius = '28px';
-  } else if (activeView === 'settings' || activeView === 'updates') {
-    width = 470;
-    height = 380;
-    borderRadius = '28px';
-  }
-
-  // Update bounds to main process for native click-through tracking
-  useEffect(() => {
-    window.dynislAPI?.updateIslandBounds({ width, height });
-  }, [width, height]);
-
-  // Jitter-free magnetic proximity listener using static screen coordinates
+  // Jitter-free magnetic proximity listener anchored to actual island screen rect
   useEffect(() => {
     const handleWindowDragOver = (e) => {
       e.preventDefault();
-      const screenCenterX = window.innerWidth / 2;
-      const dx = e.clientX - screenCenterX;
-      const dy = Math.max(0, e.clientY - 8);
+      const rect = islandRef.current?.getBoundingClientRect();
+      const centerX = rect ? rect.left + rect.width / 2 : window.innerWidth / 2;
+      const centerY = rect ? rect.top + rect.height / 2 : 24;
+      const dx = e.clientX - centerX;
+      const dy = e.clientY - centerY;
       const dist = Math.sqrt(dx * dx + dy * dy);
 
-      if (dist < 260 && e.clientY < 300) {
+      if (dist < 260) {
         if (!isDragOver) setIsDragOver(true);
-        // Smooth clamped pull values based on static screen center
         const pullX = Math.max(-20, Math.min(20, dx * 0.1));
-        const pullY = Math.min(24, dy * 0.16);
+        const pullY = Math.max(-20, Math.min(24, dy * 0.14));
         setMagneticPull({ x: pullX, y: pullY });
       } else {
         if (isDragOver) {
@@ -174,9 +132,6 @@ export default function MainIsland({
     }
   };
 
-  const isExpanded = height > 55;
-  const offsetY = isExpanded ? 12 : 7;
-
   return (
     <div
       style={{
@@ -186,21 +141,25 @@ export default function MainIsland({
         alignItems: 'center'
       }}
     >
-      {/* Water droplet meniscus adhering to ceiling (y: 0) */}
-      <IslandBezelConnector
-        islandWidth={width}
-        islandHeight={height}
-        theme={theme}
-        isExpanded={isExpanded}
-        offsetY={offsetY + (isDragOver ? magneticPull.y * 0.4 : 0)}
-      />
+      {/* Water droplet meniscus adhering to ceiling (only when anchored at top edge) */}
+      {isTopAnchored && (
+        <IslandBezelConnector
+          islandWidth={width}
+          islandHeight={height}
+          theme={theme}
+          isExpanded={isExpanded}
+          offsetY={offsetY + (isDragOver ? magneticPull.y * 0.4 : 0)}
+        />
+      )}
 
       {/* Main Capsule Body */}
       <div
         ref={islandRef}
         className={`island-capsule island-interactive ${isDragOver ? 'file-drop-absorbing' : ''}`}
         onDrop={handleDrop}
+        onMouseDown={isPositioningMode ? onStartPositionDrag : undefined}
         onClick={(e) => {
+          if (isPositioningMode) return;
           if (activeView === 'idle') {
             if (musicInfo?.HasSession && musicInfo?.Title) {
               setActiveView('music');
@@ -215,11 +174,15 @@ export default function MainIsland({
           height: `${height}px`,
           borderRadius,
           marginTop: `${offsetY}px`,
-          cursor: activeView === 'idle' ? 'pointer' : 'default',
+          cursor: isPositioningMode
+            ? isDraggingPosition ? 'grabbing' : 'grab'
+            : activeView === 'idle' ? 'pointer' : 'default',
           transform: isDragOver
             ? `translate(${magneticPull.x}px, ${magneticPull.y}px)`
             : 'translate(0, 0)',
-          boxShadow: isDragOver
+          boxShadow: isPositioningMode
+            ? '0 0 0 2px #38bdf8, 0 14px 36px rgba(56, 189, 248, 0.35)'
+            : isDragOver
             ? '0 0 35px rgba(56, 189, 248, 0.8), 0 24px 50px rgba(0, 0, 0, 0.7)'
             : theme?.style?.boxShadow
         }}
@@ -228,7 +191,50 @@ export default function MainIsland({
         {theme?.glassHighlight && <div className="glass-reflection-line" />}
 
         {/* View Contents */}
-        {currentNotification ? (
+        {isPositioningMode ? (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              width: '100%',
+              height: '100%',
+              padding: '0 10px 0 12px',
+              gap: '8px'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '7px', pointerEvents: 'none' }}>
+              <Move size={14} color="#38bdf8" />
+              <span style={{ fontSize: '11.5px', fontWeight: '700', color: '#ffffff', whiteSpace: 'nowrap' }}>
+                Перетащите ({Math.round(normPos?.xPct ?? 50)}%, {Math.round(normPos?.yPct ?? 0)}%)
+              </span>
+            </div>
+            <button
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                onExitPositioningMode?.();
+              }}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '4px',
+                background: '#38bdf8',
+                color: '#09111e',
+                border: 'none',
+                borderRadius: '9999px',
+                padding: '4px 10px',
+                fontSize: '11px',
+                fontWeight: '700',
+                cursor: 'pointer',
+                flexShrink: 0
+              }}
+            >
+              <Check size={12} strokeWidth={3} />
+              <span>Готово</span>
+            </button>
+          </div>
+        ) : currentNotification ? (
           <NotificationToast
             notification={currentNotification}
             onDismiss={onDismissNotification}
@@ -312,7 +318,9 @@ export default function MainIsland({
             onUpdateSettings={onUpdateSettings}
             onClose={() => setActiveView('idle')}
             theme={theme}
-            initialTab={activeView === 'updates' ? 'updates' : 'appearance'}
+            initialTab={activeView === 'updates' ? 'updates' : settingsTab}
+            onTabChange={onChangeSettingsTab}
+            onEnterPositioningMode={onEnterPositioningMode}
           />
         ) : null}
       </div>

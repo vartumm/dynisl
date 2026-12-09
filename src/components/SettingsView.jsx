@@ -1,6 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { ISLAND_THEMES } from '../styles/islandThemes';
 import IosToggle from './IosToggle';
+import {
+  POSITION_PRESETS,
+  resolveNormalizedPosition,
+  clamp
+} from '../utils/positionPresets';
 import {
   Sliders,
   ChevronUp,
@@ -16,7 +21,10 @@ import {
   CheckCircle2,
   ArrowDownToLine,
   Bell,
-  ExternalLink
+  ExternalLink,
+  Move,
+  RotateCcw,
+  Monitor
 } from 'lucide-react';
 
 export default function SettingsView({
@@ -24,10 +32,24 @@ export default function SettingsView({
   onUpdateSettings,
   onClose,
   theme,
-  initialTab
+  initialTab,
+  onTabChange,
+  onEnterPositioningMode
 }) {
   const [activeTab, setActiveTab] = useState(initialTab || 'appearance');
   const [autoStart, setAutoStart] = useState(false);
+  const [displays, setDisplays] = useState([]);
+  const [isDraggingMiniMap, setIsDraggingMiniMap] = useState(false);
+  const miniMapRef = useRef(null);
+
+  useEffect(() => {
+    if (initialTab) setActiveTab(initialTab);
+  }, [initialTab]);
+
+  const selectTab = (tab) => {
+    setActiveTab(tab);
+    onTabChange?.(tab);
+  };
 
   // Cloud Updater State
   const [versionInfo, setVersionInfo] = useState({ version: '1.0.0', isPackaged: false });
@@ -49,6 +71,10 @@ export default function SettingsView({
 
     window.dynislAPI?.getAutoUpdateSetting?.().then((enabled) => {
       setAutoUpdate(Boolean(enabled));
+    }).catch(() => {});
+
+    window.dynislAPI?.getDisplays?.().then((list) => {
+      if (Array.isArray(list)) setDisplays(list);
     }).catch(() => {});
 
     const unsub = window.dynislAPI?.onUpdaterEvent?.((payload) => {
@@ -133,6 +159,35 @@ export default function SettingsView({
   };
 
   const currentThemeId = settings.themeId || 'liquid-glass';
+  const normPos = resolveNormalizedPosition(settings);
+
+  const updateFromMiniMapPoint = (clientX, clientY) => {
+    const rect = miniMapRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return;
+    const padX = 12;
+    const padY = 10;
+    const usableW = Math.max(1, rect.width - padX * 2);
+    const usableH = Math.max(1, rect.height - padY * 2);
+    const xPct = clamp(((clientX - rect.left - padX) / usableW) * 100, 0, 100);
+    const yPct = clamp(((clientY - rect.top - padY) / usableH) * 100, 0, 100);
+    onUpdateSettings({
+      positionPreset: 'custom',
+      customX: Math.round(xPct * 10) / 10,
+      customY: Math.round(yPct * 10) / 10
+    });
+  };
+
+  useEffect(() => {
+    if (!isDraggingMiniMap) return;
+    const onMove = (e) => updateFromMiniMapPoint(e.clientX, e.clientY);
+    const onUp = () => setIsDraggingMiniMap(false);
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [isDraggingMiniMap]);
 
   return (
     <div
@@ -203,53 +258,73 @@ export default function SettingsView({
       <div
         style={{
           display: 'flex',
-          gap: '6px',
-          marginBottom: '14px',
+          gap: '4px',
+          marginBottom: '12px',
           background: 'rgba(255, 255, 255, 0.05)',
           padding: '3px',
           borderRadius: '10px'
         }}
       >
         <button
-          onClick={() => setActiveTab('appearance')}
+          onClick={() => selectTab('appearance')}
           style={{
             flex: 1,
-            padding: '6px 8px',
-            fontSize: '11.5px',
+            padding: '6px 4px',
+            fontSize: '11px',
             fontWeight: '600',
             background: activeTab === 'appearance' ? 'rgba(255, 255, 255, 0.15)' : 'transparent',
             color: activeTab === 'appearance' ? '#ffffff' : 'rgba(255, 255, 255, 0.6)',
             border: 'none',
             borderRadius: '7px',
             cursor: 'pointer',
-            transition: 'all 0.15s'
+            transition: 'all 0.15s',
+            whiteSpace: 'nowrap'
           }}
         >
-          🎨 Оформление
+          🎨 Стиль
         </button>
         <button
-          onClick={() => setActiveTab('features')}
+          onClick={() => selectTab('position')}
           style={{
             flex: 1,
-            padding: '6px 8px',
-            fontSize: '11.5px',
+            padding: '6px 4px',
+            fontSize: '11px',
+            fontWeight: '600',
+            background: activeTab === 'position' ? 'rgba(255, 255, 255, 0.15)' : 'transparent',
+            color: activeTab === 'position' ? '#ffffff' : 'rgba(255, 255, 255, 0.6)',
+            border: 'none',
+            borderRadius: '7px',
+            cursor: 'pointer',
+            transition: 'all 0.15s',
+            whiteSpace: 'nowrap'
+          }}
+        >
+          📍 Позиция
+        </button>
+        <button
+          onClick={() => selectTab('features')}
+          style={{
+            flex: 1,
+            padding: '6px 4px',
+            fontSize: '11px',
             fontWeight: '600',
             background: activeTab === 'features' ? 'rgba(255, 255, 255, 0.15)' : 'transparent',
             color: activeTab === 'features' ? '#ffffff' : 'rgba(255, 255, 255, 0.6)',
             border: 'none',
             borderRadius: '7px',
             cursor: 'pointer',
-            transition: 'all 0.15s'
+            transition: 'all 0.15s',
+            whiteSpace: 'nowrap'
           }}
         >
           ⚡ Утилиты
         </button>
         <button
-          onClick={() => setActiveTab('updates')}
+          onClick={() => selectTab('updates')}
           style={{
             flex: 1,
-            padding: '6px 8px',
-            fontSize: '11.5px',
+            padding: '6px 4px',
+            fontSize: '11px',
             fontWeight: '600',
             background: activeTab === 'updates' ? 'rgba(255, 255, 255, 0.15)' : 'transparent',
             color: activeTab === 'updates' ? '#ffffff' : 'rgba(255, 255, 255, 0.6)',
@@ -260,10 +335,11 @@ export default function SettingsView({
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
-            gap: '5px'
+            gap: '4px',
+            whiteSpace: 'nowrap'
           }}
         >
-          <span>🔄 Обновление</span>
+          <span>🔄 Обновы</span>
           {(updateStatus === 'available' || updateStatus === 'downloaded') && (
             <span
               style={{
@@ -395,6 +471,382 @@ export default function SettingsView({
                 />
               </div>
             </div>
+          </div>
+        )}
+
+        {activeTab === 'position' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+            {/* Top row: Current position badge + quick actions */}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+              <div>
+                <div style={{ fontSize: '11px', fontWeight: '700', color: 'rgba(255, 255, 255, 0.7)' }}>
+                  ПОЛОЖЕНИЕ НА ЭКРАНЕ
+                </div>
+                <div style={{ fontSize: '10.5px', color: '#38bdf8', fontWeight: '600' }}>
+                  {normPos.label}
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: '6px' }}>
+                <button
+                  onClick={() => onEnterPositioningMode?.()}
+                  title="Перетащить островок мышкой прямо по рабочему столу"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '5px',
+                    padding: '5px 9px',
+                    borderRadius: '8px',
+                    background: 'rgba(56, 189, 248, 0.18)',
+                    border: '1px solid rgba(56, 189, 248, 0.45)',
+                    color: '#7dd3fc',
+                    fontSize: '10.5px',
+                    fontWeight: '700',
+                    cursor: 'pointer'
+                  }}
+                >
+                  <Move size={12} />
+                  <span>На экране</span>
+                </button>
+                <button
+                  onClick={() =>
+                    onUpdateSettings({
+                      positionPreset: 'top-center',
+                      customX: 50,
+                      customY: 0,
+                      edgeMargin: 12
+                    })
+                  }
+                  title="Сбросить в верхний центр"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    padding: '5px 8px',
+                    borderRadius: '8px',
+                    background: 'rgba(255, 255, 255, 0.06)',
+                    border: '1px solid rgba(255, 255, 255, 0.12)',
+                    color: 'rgba(255, 255, 255, 0.75)',
+                    fontSize: '10.5px',
+                    fontWeight: '600',
+                    cursor: 'pointer'
+                  }}
+                >
+                  <RotateCcw size={11} />
+                  <span>Сброс</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Dual visual picker: 3x3 Presets + Live Interactive Mini-Screen */}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.15fr', gap: '10px', alignItems: 'stretch' }}>
+              {/* 3x3 Predefined Places Grid (Corners, Edges, Centers) */}
+              <div
+                style={{
+                  background: 'rgba(255, 255, 255, 0.04)',
+                  border: '1px solid rgba(255, 255, 255, 0.1)',
+                  borderRadius: '10px',
+                  padding: '8px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '6px'
+                }}
+              >
+                <div style={{ fontSize: '10px', fontWeight: '700', color: 'rgba(255, 255, 255, 0.55)' }}>
+                  УГЛЫ, КРАЯ И ЦЕНТРЫ
+                </div>
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(3, 1fr)',
+                    gap: '4px',
+                    flex: 1
+                  }}
+                >
+                  {POSITION_PRESETS.map((preset) => {
+                    const isSelected = normPos.presetId === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        title={preset.label}
+                        onClick={() =>
+                          onUpdateSettings({
+                            positionPreset: preset.id,
+                            customX: preset.xPct,
+                            customY: preset.yPct
+                          })
+                        }
+                        style={{
+                          padding: '5px 3px',
+                          borderRadius: '6px',
+                          border: isSelected
+                            ? '1px solid #38bdf8'
+                            : '1px solid rgba(255, 255, 255, 0.08)',
+                          background: isSelected
+                            ? 'rgba(56, 189, 248, 0.22)'
+                            : 'rgba(255, 255, 255, 0.05)',
+                          color: isSelected ? '#ffffff' : 'rgba(255, 255, 255, 0.72)',
+                          fontSize: '9.5px',
+                          fontWeight: isSelected ? '700' : '500',
+                          cursor: 'pointer',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: '3px',
+                          transition: 'all 0.15s'
+                        }}
+                      >
+                        <div
+                          style={{
+                            width: '18px',
+                            height: '12px',
+                            borderRadius: '3px',
+                            border: '1px solid rgba(255, 255, 255, 0.25)',
+                            position: 'relative',
+                            background: 'rgba(0, 0, 0, 0.25)'
+                          }}
+                        >
+                          <div
+                            style={{
+                              width: '6px',
+                              height: '2.5px',
+                              borderRadius: '999px',
+                              background: isSelected ? '#38bdf8' : 'rgba(255, 255, 255, 0.65)',
+                              position: 'absolute',
+                              left: preset.xPct === 0 ? '2px' : preset.xPct === 100 ? 'calc(100% - 8px)' : 'calc(50% - 3px)',
+                              top: preset.yPct === 0 ? '1.5px' : preset.yPct === 100 ? 'calc(100% - 4px)' : 'calc(50% - 1.25px)'
+                            }}
+                          />
+                        </div>
+                        <span style={{ lineHeight: 1.05 }}>{preset.shortLabel}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Interactive Live 16:9 Mini-Screen */}
+              <div
+                style={{
+                  background: 'rgba(255, 255, 255, 0.04)',
+                  border: '1px solid rgba(255, 255, 255, 0.1)',
+                  borderRadius: '10px',
+                  padding: '8px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '6px'
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontSize: '10px', fontWeight: '700', color: 'rgba(255, 255, 255, 0.55)' }}>
+                    КАРТА ЭКРАНА
+                  </span>
+                  <span style={{ fontSize: '9.5px', color: 'rgba(255, 255, 255, 0.45)' }}>
+                    Клик / перетаскивание
+                  </span>
+                </div>
+                <div
+                  ref={miniMapRef}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    setIsDraggingMiniMap(true);
+                    updateFromMiniMapPoint(e.clientX, e.clientY);
+                  }}
+                  style={{
+                    flex: 1,
+                    minHeight: '94px',
+                    borderRadius: '8px',
+                    background: 'linear-gradient(160deg, rgba(15, 23, 42, 0.9), rgba(30, 41, 59, 0.75))',
+                    border: '1px solid rgba(255, 255, 255, 0.16)',
+                    position: 'relative',
+                    cursor: isDraggingMiniMap ? 'grabbing' : 'crosshair',
+                    overflow: 'hidden'
+                  }}
+                >
+                  {/* Subtle guide crosshairs */}
+                  <div
+                    style={{
+                      position: 'absolute',
+                      left: '50%',
+                      top: 0,
+                      bottom: 0,
+                      width: '1px',
+                      background: 'rgba(255, 255, 255, 0.08)',
+                      pointerEvents: 'none'
+                    }}
+                  />
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: '50%',
+                      left: 0,
+                      right: 0,
+                      height: '1px',
+                      background: 'rgba(255, 255, 255, 0.08)',
+                      pointerEvents: 'none'
+                    }}
+                  />
+                  {/* Mini Taskbar representation */}
+                  <div
+                    style={{
+                      position: 'absolute',
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      height: '6px',
+                      background: 'rgba(255, 255, 255, 0.08)',
+                      pointerEvents: 'none'
+                    }}
+                  />
+                  {/* Draggable mini island pill */}
+                  <div
+                    style={{
+                      position: 'absolute',
+                      left: `calc(12px + ${(normPos.xPct / 100).toFixed(4)} * (100% - 48px))`,
+                      top: `calc(8px + ${(normPos.yPct / 100).toFixed(4)} * (100% - 24px))`,
+                      width: '24px',
+                      height: '7px',
+                      borderRadius: '9999px',
+                      background: '#38bdf8',
+                      boxShadow: '0 0 10px rgba(56, 189, 248, 0.85)',
+                      border: '1px solid #ffffff',
+                      pointerEvents: 'none',
+                      transition: isDraggingMiniMap ? 'none' : 'left 0.2s ease, top 0.2s ease'
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Fine-Tuning Custom Sliders */}
+            <div
+              style={{
+                background: 'rgba(255, 255, 255, 0.04)',
+                border: '1px solid rgba(255, 255, 255, 0.1)',
+                borderRadius: '10px',
+                padding: '9px 11px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '7px'
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <span style={{ fontSize: '10.5px', color: 'rgba(255, 255, 255, 0.7)', width: '92px' }}>
+                  Горизонталь (X)
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={0.5}
+                  value={normPos.xPct}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      positionPreset: 'custom',
+                      customX: parseFloat(e.target.value),
+                      customY: normPos.yPct
+                    })
+                  }
+                  style={{ flex: 1, accentColor: '#38bdf8', cursor: 'pointer' }}
+                />
+                <span style={{ fontSize: '10.5px', fontWeight: '700', width: '38px', textAlign: 'right', color: '#ffffff' }}>
+                  {Math.round(normPos.xPct)}%
+                </span>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <span style={{ fontSize: '10.5px', color: 'rgba(255, 255, 255, 0.7)', width: '92px' }}>
+                  Вертикаль (Y)
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={0.5}
+                  value={normPos.yPct}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      positionPreset: 'custom',
+                      customX: normPos.xPct,
+                      customY: parseFloat(e.target.value)
+                    })
+                  }
+                  style={{ flex: 1, accentColor: '#38bdf8', cursor: 'pointer' }}
+                />
+                <span style={{ fontSize: '10.5px', fontWeight: '700', width: '38px', textAlign: 'right', color: '#ffffff' }}>
+                  {Math.round(normPos.yPct)}%
+                </span>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <span style={{ fontSize: '10.5px', color: 'rgba(255, 255, 255, 0.7)', width: '92px' }}>
+                  Отступ от краёв
+                </span>
+                <input
+                  type="range"
+                  min={0}
+                  max={48}
+                  step={2}
+                  value={settings.edgeMargin ?? 12}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      edgeMargin: parseInt(e.target.value, 10)
+                    })
+                  }
+                  style={{ flex: 1, accentColor: '#38bdf8', cursor: 'pointer' }}
+                />
+                <span style={{ fontSize: '10.5px', fontWeight: '700', width: '38px', textAlign: 'right', color: '#ffffff' }}>
+                  {settings.edgeMargin ?? 12}px
+                </span>
+              </div>
+            </div>
+
+            {/* Display selector (shown when multiple monitors exist) */}
+            {displays.length > 1 && (
+              <div
+                style={{
+                  background: 'rgba(255, 255, 255, 0.04)',
+                  border: '1px solid rgba(255, 255, 255, 0.1)',
+                  borderRadius: '10px',
+                  padding: '8px 10px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '8px'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <Monitor size={14} color="#38bdf8" />
+                  <span style={{ fontSize: '11px', fontWeight: '600' }}>Монитор:</span>
+                </div>
+                <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap' }}>
+                  {displays.map((d, i) => {
+                    const active =
+                      settings.displayId !== null && settings.displayId !== undefined
+                        ? String(settings.displayId) === String(d.id)
+                        : d.isPrimary;
+                    return (
+                      <button
+                        key={d.id}
+                        onClick={() => onUpdateSettings({ displayId: d.id })}
+                        style={{
+                          padding: '4px 8px',
+                          borderRadius: '6px',
+                          border: active ? '1px solid #38bdf8' : '1px solid rgba(255,255,255,0.12)',
+                          background: active ? 'rgba(56, 189, 248, 0.2)' : 'rgba(255,255,255,0.05)',
+                          color: '#ffffff',
+                          fontSize: '10px',
+                          fontWeight: '600',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        {i + 1} ({d.bounds.width}×{d.bounds.height})
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         )}
 

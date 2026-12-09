@@ -28,6 +28,10 @@ contextBridge.exposeInMainWorld('dynislAPI', {
   getAutoStart: () => ipcRenderer.invoke('get-autostart'),
   setAutoStart: (enable) => ipcRenderer.invoke('set-autostart', enable),
 
+  // Displays
+  getDisplays: () => ipcRenderer.invoke('get-displays'),
+  setDisplay: (displayId) => ipcRenderer.invoke('set-display', displayId),
+
   // Cloud Updater
   getAppVersion: () => ipcRenderer.invoke('get-app-version'),
   checkForUpdates: () => ipcRenderer.invoke('check-for-updates'),

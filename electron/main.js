@@ -10,12 +10,38 @@ let mainWindow = null;
 let coreProcess = null;
 let isHiddenManually = false;
 let isCurrentlyIgnoring = true;
+let selectedDisplayId = null;
 
 let islandBounds = {
+  left: null,
+  top: null,
   width: 290,
   height: 44,
-  callActive: false
+  callActive: false,
+  isHidden: false,
+  isDragging: false
 };
+
+function getTargetDisplay() {
+  const all = screen.getAllDisplays();
+  if (selectedDisplayId !== null && selectedDisplayId !== undefined) {
+    const found = all.find((d) => String(d.id) === String(selectedDisplayId));
+    if (found) return found;
+  }
+  return screen.getPrimaryDisplay();
+}
+
+function syncWindowToDisplay() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const target = getTargetDisplay();
+  const area = target.workArea || target.bounds;
+  mainWindow.setBounds({
+    x: area.x,
+    y: area.y,
+    width: area.width,
+    height: area.height
+  });
+}
 
 function getCorePath() {
   if (app.isPackaged) {
@@ -84,19 +110,14 @@ function sendToCore(payload) {
 }
 
 function createWindow() {
-  const primaryDisplay = screen.getPrimaryDisplay();
-  const { width: screenWidth, height: screenHeight } = primaryDisplay.workAreaSize;
-
-  const winWidth = Math.min(1100, screenWidth);
-  const winHeight = 620;
-  const posX = Math.round((screenWidth - winWidth) / 2);
-  const posY = 0;
+  const targetDisplay = getTargetDisplay();
+  const area = targetDisplay.workArea || targetDisplay.bounds;
 
   mainWindow = new BrowserWindow({
-    width: winWidth,
-    height: winHeight,
-    x: posX,
-    y: posY,
+    width: area.width,
+    height: area.height,
+    x: area.x,
+    y: area.y,
     backgroundColor: '#00000000',
     transparent: true,
     frame: false,
@@ -156,17 +177,35 @@ function createWindow() {
       return;
     }
 
+    if (islandBounds.isDragging) {
+      if (isCurrentlyIgnoring) {
+        isCurrentlyIgnoring = false;
+        mainWindow.setIgnoreMouseEvents(false);
+      }
+      return;
+    }
+
     const cursor = screen.getCursorScreenPoint();
-    const primaryDisplay = screen.getPrimaryDisplay();
-    const screenWidth = primaryDisplay.bounds.width;
-    const screenCenterX = primaryDisplay.bounds.x + screenWidth / 2;
+    const winBounds = mainWindow.getBounds();
 
-    const totalWidth = islandBounds.callActive ? islandBounds.width + 200 : islandBounds.width;
-    const left = screenCenterX - (totalWidth / 2) - 40;
-    const right = screenCenterX + (totalWidth / 2) + 40;
-    const bottom = Math.max(islandBounds.height, 55) + 35;
-
-    const isInside = cursor.x >= left && cursor.x <= right && cursor.y >= 0 && cursor.y <= bottom;
+    let isInside = false;
+    if (typeof islandBounds.left === 'number' && typeof islandBounds.top === 'number') {
+      const padX = 36;
+      const padY = 28;
+      const left = winBounds.x + islandBounds.left - padX;
+      const top = winBounds.y + islandBounds.top - padY;
+      const right = winBounds.x + islandBounds.left + islandBounds.width + padX;
+      const bottom = winBounds.y + islandBounds.top + Math.max(islandBounds.height, 44) + padY;
+      isInside = cursor.x >= left && cursor.x <= right && cursor.y >= top && cursor.y <= bottom;
+    } else {
+      const target = getTargetDisplay();
+      const screenCenterX = target.bounds.x + target.bounds.width / 2;
+      const totalWidth = islandBounds.callActive ? islandBounds.width + 200 : islandBounds.width;
+      const left = screenCenterX - (totalWidth / 2) - 40;
+      const right = screenCenterX + (totalWidth / 2) + 40;
+      const bottom = target.bounds.y + Math.max(islandBounds.height, 55) + 35;
+      isInside = cursor.x >= left && cursor.x <= right && cursor.y >= target.bounds.y && cursor.y <= bottom;
+    }
 
     if (isInside && isCurrentlyIgnoring) {
       isCurrentlyIgnoring = false;
@@ -326,6 +365,28 @@ app.whenReady().then(() => {
   ipcMain.handle('set-autostart', (event, enable) => {
     return setAutoStart(enable);
   });
+
+  // Display / multi-monitor IPC handlers
+  ipcMain.handle('get-displays', () => {
+    const primary = screen.getPrimaryDisplay();
+    return screen.getAllDisplays().map((d, idx) => ({
+      id: d.id,
+      label: d.label || `Монитор ${idx + 1}`,
+      bounds: d.bounds,
+      workArea: d.workArea,
+      isPrimary: d.id === primary.id
+    }));
+  });
+
+  ipcMain.handle('set-display', (event, displayId) => {
+    selectedDisplayId = displayId ?? null;
+    syncWindowToDisplay();
+    return getTargetDisplay().id;
+  });
+
+  screen.on('display-metrics-changed', syncWindowToDisplay);
+  screen.on('display-added', syncWindowToDisplay);
+  screen.on('display-removed', syncWindowToDisplay);
 });
 
 app.on('will-quit', () => {

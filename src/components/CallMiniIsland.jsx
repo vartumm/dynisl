@@ -12,7 +12,8 @@ export default function CallMiniIsland({
   isCallActive = false,
   isSpeaking = false,
   theme,
-  appType = 'discord' // 'discord' or 'telegram'
+  appType = 'discord', // 'discord' or 'telegram'
+  alignLeft = false
 }) {
   const [seconds, setSeconds] = useState(0);
 
@@ -46,7 +47,8 @@ export default function CallMiniIsland({
         alignItems: 'center',
         gap: '9px',
         borderRadius: '20px',
-        marginLeft: '10px',
+        marginLeft: alignLeft ? '0px' : '10px',
+        marginRight: alignLeft ? '10px' : '0px',
         animation: 'absorb-wobble 0.4s cubic-bezier(0.34, 1.56, 0.64, 1)',
         boxShadow: isSpeaking
           ? '0 0 20px rgba(35, 165, 90, 0.5), 0 8px 24px rgba(0,0,0,0.6)'

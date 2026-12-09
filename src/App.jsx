@@ -5,31 +5,37 @@ import { ISLAND_THEMES } from './styles/islandThemes';
 import { fetchLyrics, getActiveLineIndex, getKaraokeState } from './services/lyricsService';
 import { notificationManager } from './services/notificationService';
 import { getAppMeta } from './components/NotificationToast';
+import {
+  resolveNormalizedPosition,
+  computeIslandCoords,
+  coordsToNormalized,
+  getIslandDimensions
+} from './utils/positionPresets';
+
+const DEFAULT_SETTINGS = {
+  themeId: 'liquid-glass',
+  autoHideFullscreen: true,
+  layoutFixerEnabled: true,
+  layoutAutoReplace: true,
+  clipboardHookEnabled: true,
+  showDate: true,
+  customColor: '#0f172a',
+  customAccent: '#38bdf8',
+  positionPreset: 'top-center',
+  customX: 50,
+  customY: 0,
+  edgeMargin: 12,
+  displayId: null
+};
 
 export default function App() {
   // Settings
   const [settings, setSettings] = useState(() => {
     try {
       const saved = localStorage.getItem('dynisl_settings');
-      return saved ? JSON.parse(saved) : {
-        themeId: 'liquid-glass',
-        autoHideFullscreen: true,
-        layoutFixerEnabled: true,
-        layoutAutoReplace: true,
-        clipboardHookEnabled: true,
-        showDate: true,
-        customColor: '#0f172a',
-        customAccent: '#38bdf8'
-      };
+      return saved ? { ...DEFAULT_SETTINGS, ...JSON.parse(saved) } : DEFAULT_SETTINGS;
     } catch {
-      return {
-        themeId: 'liquid-glass',
-        autoHideFullscreen: true,
-        layoutFixerEnabled: true,
-        layoutAutoReplace: true,
-        clipboardHookEnabled: true,
-        showDate: true
-      };
+      return DEFAULT_SETTINGS;
     }
   });
 
@@ -45,8 +51,16 @@ export default function App() {
 
   // Views & States
   const [activeView, setActiveView] = useState('idle');
+  const [settingsTab, setSettingsTab] = useState('appearance');
   const [isLyricsOpen, setIsLyricsOpen] = useState(false);
   const [isHidden, setIsHidden] = useState(false);
+  const [isPositioningMode, setIsPositioningMode] = useState(false);
+  const [isDraggingPosition, setIsDraggingPosition] = useState(false);
+  const [stageSize, setStageSize] = useState({
+    width: typeof window !== 'undefined' ? window.innerWidth : 1920,
+    height: typeof window !== 'undefined' ? window.innerHeight : 1080
+  });
+  const dragOriginRef = useRef(null);
 
   // Music state
   const [musicInfo, setMusicInfo] = useState({
@@ -356,21 +370,146 @@ export default function App() {
     window.dynislAPI?.sendCommand('call_disconnect', { app: callApp });
   };
 
-  const showCallMini = isCallActive && !isCallDismissed;
+  const showCallMini = isCallActive && !isCallDismissed && !isPositioningMode;
 
-  // Sync callActive & isHidden state to main process for mouse bounds
+  // Track stage size for dynamic positioning
+  useEffect(() => {
+    const handleResize = () => {
+      setStageSize({ width: window.innerWidth, height: window.innerHeight });
+    };
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
+  // Sync selected display to Electron main process
+  useEffect(() => {
+    if (settings.displayId !== undefined && settings.displayId !== null) {
+      window.dynislAPI?.setDisplay?.(settings.displayId);
+    }
+  }, [settings.displayId]);
+
+  // Compute island dimensions & screen coordinates
+  const islandDims = getIslandDimensions({
+    activeView,
+    currentNotification,
+    layoutFixData,
+    musicInfo,
+    karaokeState,
+    currentLyricLine,
+    isMusicPlaying,
+    isLyricsOpen,
+    isPositioningMode
+  });
+
+  const normPos = resolveNormalizedPosition(settings);
+  const isExpanded = islandDims.height > 55;
+  const isTopAnchored = normPos.yPct <= 0.5 && (settings.edgeMargin ?? 12) <= 16;
+  const offsetY = isTopAnchored ? (isExpanded ? 12 : 7) : 0;
+  const callMiniWidth = showCallMini ? 120 : 0;
+  const totalWidth = islandDims.width + callMiniWidth;
+  const totalHeight = islandDims.height + offsetY;
+  const callOnLeft = normPos.xPct > 70;
+
+  const islandCoords = computeIslandCoords({
+    stageWidth: stageSize.width,
+    stageHeight: stageSize.height,
+    islandWidth: totalWidth,
+    islandHeight: totalHeight,
+    xPct: normPos.xPct,
+    yPct: normPos.yPct,
+    edgeMargin: settings.edgeMargin ?? 12
+  });
+
+  // Sync exact island bounds, callActive, isHidden, isDragging to main process
   useEffect(() => {
     window.dynislAPI?.updateIslandBounds({
+      left: islandCoords.left,
+      top: islandCoords.top,
+      width: totalWidth,
+      height: totalHeight,
       callActive: showCallMini,
-      isHidden
+      isHidden,
+      isDragging: isDraggingPosition
     });
-  }, [showCallMini, isHidden]);
+  }, [islandCoords.left, islandCoords.top, totalWidth, totalHeight, showCallMini, isHidden, isDraggingPosition]);
+
+  // Direct on-screen drag handlers when isPositioningMode is active
+  const handleStartPositionDrag = (e) => {
+    if (!isPositioningMode || e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDraggingPosition(true);
+    window.dynislAPI?.setIgnoreMouseEvents(false);
+    dragOriginRef.current = {
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startLeft: islandCoords.left,
+      startTop: islandCoords.top
+    };
+  };
+
+  useEffect(() => {
+    if (!isPositioningMode) return;
+
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape' || e.key === 'Enter') {
+        setIsDraggingPosition(false);
+        setIsPositioningMode(false);
+        setSettingsTab('position');
+        setActiveView('settings');
+      }
+    };
+
+    const handleMouseMoveDrag = (e) => {
+      if (!isDraggingPosition || !dragOriginRef.current) return;
+      const dx = e.clientX - dragOriginRef.current.startClientX;
+      const dy = e.clientY - dragOriginRef.current.startClientY;
+      const nextLeft = dragOriginRef.current.startLeft + dx;
+      const nextTop = dragOriginRef.current.startTop + dy;
+
+      const { xPct, yPct } = coordsToNormalized({
+        left: nextLeft,
+        top: nextTop,
+        stageWidth: stageSize.width,
+        stageHeight: stageSize.height,
+        islandWidth: totalWidth,
+        islandHeight: totalHeight,
+        edgeMargin: settings.edgeMargin ?? 12
+      });
+
+      updateSettings({
+        positionPreset: 'custom',
+        customX: xPct,
+        customY: yPct
+      });
+    };
+
+    const handleMouseUpDrag = () => {
+      if (isDraggingPosition) {
+        setIsDraggingPosition(false);
+        dragOriginRef.current = null;
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('mousemove', handleMouseMoveDrag);
+    window.addEventListener('mouseup', handleMouseUpDrag);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('mousemove', handleMouseMoveDrag);
+      window.removeEventListener('mouseup', handleMouseUpDrag);
+    };
+  }, [isPositioningMode, isDraggingPosition, stageSize.width, stageSize.height, totalWidth, totalHeight, settings.edgeMargin]);
 
   // Seamless hover tracking: when cursor is over any interactive element, disable mouse passthrough
   useEffect(() => {
     const handleMouseMove = (e) => {
       if (isHidden) {
         window.dynislAPI?.setIgnoreMouseEvents(true);
+        return;
+      }
+      if (isDraggingPosition) {
+        window.dynislAPI?.setIgnoreMouseEvents(false);
         return;
       }
       const el = document.elementFromPoint(e.clientX, e.clientY);
@@ -385,27 +524,47 @@ export default function App() {
 
     window.addEventListener('mousemove', handleMouseMove);
     return () => window.removeEventListener('mousemove', handleMouseMove);
-  }, [isHidden]);
+  }, [isHidden, isDraggingPosition]);
+
+  const getHiddenTransform = () => {
+    if (!isHidden) return 'translate(0px, 0px)';
+    if (normPos.yPct <= 35) return `translate(0px, -${islandCoords.top + totalHeight + 80}px)`;
+    if (normPos.yPct >= 65) return `translate(0px, ${stageSize.height - islandCoords.top + 80}px)`;
+    if (normPos.xPct < 50) return `translate(-${islandCoords.left + totalWidth + 80}px, 0px)`;
+    return `translate(${stageSize.width - islandCoords.left + 80}px, 0px)`;
+  };
 
   return (
     <div className="island-stage">
       {/* Main Island Container */}
       <div
         style={{
+          position: 'absolute',
+          left: `${islandCoords.left}px`,
+          top: `${islandCoords.top}px`,
           display: 'flex',
-          alignItems: 'flex-start',
+          flexDirection: callOnLeft ? 'row-reverse' : 'row',
+          alignItems: isTopAnchored ? 'flex-start' : 'center',
           justifyContent: 'center',
-          position: 'relative',
-          transform: isHidden ? 'translateY(-140%)' : 'translateY(0)',
-          transition: 'transform 0.44s cubic-bezier(0.22, 1.25, 0.36, 1)',
+          transform: getHiddenTransform(),
+          opacity: isHidden ? 0 : 1,
+          transition: isDraggingPosition
+            ? 'none'
+            : 'left 0.42s cubic-bezier(0.22, 1.25, 0.36, 1), top 0.42s cubic-bezier(0.22, 1.25, 0.36, 1), transform 0.44s cubic-bezier(0.22, 1.25, 0.36, 1), opacity 0.25s ease',
           pointerEvents: isHidden ? 'none' : 'auto'
         }}
       >
         {/* Main Island Capsule */}
         <MainIsland
           activeView={activeView}
-          setActiveView={setActiveView}
+          setActiveView={(v) => {
+            if (v === 'updates') setSettingsTab('updates');
+            else if (v === 'settings') setSettingsTab((prev) => prev || 'appearance');
+            setActiveView(v);
+          }}
           settings={settings}
+          settingsTab={settingsTab}
+          onChangeSettingsTab={setSettingsTab}
           onUpdateSettings={updateSettings}
           theme={theme}
           musicInfo={musicInfo}
@@ -437,16 +596,35 @@ export default function App() {
           isMusicPlaying={isMusicPlaying}
           isLyricsOpen={isLyricsOpen}
           setIsLyricsOpen={setIsLyricsOpen}
+          islandDims={islandDims}
+          isTopAnchored={isTopAnchored}
+          offsetY={offsetY}
+          isPositioningMode={isPositioningMode}
+          isDraggingPosition={isDraggingPosition}
+          normPos={normPos}
+          onStartPositionDrag={handleStartPositionDrag}
+          onEnterPositioningMode={() => {
+            setIsPositioningMode(true);
+            setIsLyricsOpen(false);
+            setActiveView('idle');
+          }}
+          onExitPositioningMode={() => {
+            setIsDraggingPosition(false);
+            setIsPositioningMode(false);
+            setSettingsTab('position');
+            setActiveView('settings');
+          }}
         />
 
         {/* Secondary Call Mini-Island (Discord / Telegram) */}
         {showCallMini && (
-          <div style={{ marginTop: '7px' }}>
+          <div style={{ marginTop: isTopAnchored ? '7px' : '0px' }}>
             <CallMiniIsland
               isCallActive={showCallMini}
               isSpeaking={isSpeaking}
               theme={theme}
               appType={callApp}
+              alignLeft={callOnLeft}
             />
           </div>
         )}
