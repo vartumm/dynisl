@@ -23,6 +23,11 @@ contextBridge.exposeInMainWorld('dynislAPI', {
   copyFileToClipboard: (filePath) => ipcRenderer.send('copy-file-clipboard', filePath),
   toggleHide: () => ipcRenderer.send('toggle-hide'),
   closeApp: () => ipcRenderer.send('close-app'),
+  relaunchApp: () => ipcRenderer.send('relaunch-app'),
+
+  // Safe render (DWM anti-freeze)
+  getSafeRender: () => ipcRenderer.invoke('get-safe-render'),
+  setSafeRender: (enable) => ipcRenderer.invoke('set-safe-render', enable),
 
   // Autostart
   getAutoStart: () => ipcRenderer.invoke('get-autostart'),

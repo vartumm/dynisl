@@ -9,11 +9,38 @@ const { initUpdater } = require('./updater');
 const WINDOW_MAX_W = 640;
 const WINDOW_MAX_H = 450;
 
+const renderSettingsPath = path.join(app.getPath('userData'), 'render-settings.json');
+
+function loadRenderSettings() {
+  try {
+    if (fs.existsSync(renderSettingsPath)) {
+      const parsed = JSON.parse(fs.readFileSync(renderSettingsPath, 'utf8'));
+      return { safeRender: parsed.safeRender !== false };
+    }
+  } catch { }
+  return { safeRender: true };
+}
+
+function saveRenderSettings(next) {
+  try {
+    fs.writeFileSync(renderSettingsPath, JSON.stringify(next, null, 2), 'utf8');
+  } catch (err) {
+    console.error('Failed to save render settings:', err);
+  }
+}
+
+let renderSettings = loadRenderSettings();
+if (renderSettings.safeRender) {
+  // Disable GPU DirectComposition/MPO overlay path to prevent Windows DWM screen freezes on expanded transparent overlays
+  app.disableHardwareAcceleration();
+}
+
 let mainWindow = null;
 let coreProcess = null;
 let isHiddenManually = false;
 let isCurrentlyIgnoring = true;
 let selectedDisplayId = null;
+let hideWindowTimer = null;
 
 let windowLayout = {
   xPct: 50,
@@ -30,6 +57,56 @@ let islandBounds = {
   isHidden: false,
   isDragging: false
 };
+
+function syncWindowVisibility() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const shouldHide = isHiddenManually || islandBounds.isHidden;
+
+  if (shouldHide) {
+    if (!isCurrentlyIgnoring) {
+      isCurrentlyIgnoring = true;
+    }
+    mainWindow.setIgnoreMouseEvents(true);
+    if (!hideWindowTimer && mainWindow.isVisible()) {
+      hideWindowTimer = setTimeout(() => {
+        hideWindowTimer = null;
+        if (mainWindow && !mainWindow.isDestroyed() && (isHiddenManually || islandBounds.isHidden)) {
+          mainWindow.hide();
+        }
+      }, 320);
+    }
+  } else {
+    if (hideWindowTimer) {
+      clearTimeout(hideWindowTimer);
+      hideWindowTimer = null;
+    }
+    if (!mainWindow.isVisible()) {
+      mainWindow.showInactive();
+      mainWindow.setAlwaysOnTop(true, 'screen-saver');
+      if (isCurrentlyIgnoring) {
+        mainWindow.setIgnoreMouseEvents(true, { forward: true });
+      }
+    }
+  }
+}
+
+function toggleManualHide() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  isHiddenManually = !isHiddenManually;
+  if (!isHiddenManually) {
+    islandBounds.isHidden = false;
+    isCurrentlyIgnoring = true;
+    mainWindow.setIgnoreMouseEvents(true, { forward: true });
+  } else {
+    isCurrentlyIgnoring = true;
+    mainWindow.setIgnoreMouseEvents(true);
+  }
+  syncWindowVisibility();
+  mainWindow.webContents.send('core-event', {
+    type: 'manual_hide_toggle',
+    data: { isHidden: isHiddenManually }
+  });
+}
 
 function getTargetDisplay() {
   const all = screen.getAllDisplays();
@@ -117,6 +194,8 @@ function startCoreProcess() {
         mainWindow.webContents.send('core-event', data);
 
         if (data.type === 'win_v') {
+          isHiddenManually = false;
+          syncWindowVisibility();
           mainWindow.webContents.send('core-event', { type: 'open_clipboard' });
         }
       }
@@ -208,7 +287,7 @@ function createWindow() {
       // When hidden, ALWAYS pass through mouse clicks completely!
       if (!isCurrentlyIgnoring) {
         isCurrentlyIgnoring = true;
-        mainWindow.setIgnoreMouseEvents(true, { forward: true });
+        mainWindow.setIgnoreMouseEvents(true);
       }
       return;
     }
@@ -256,22 +335,15 @@ app.whenReady().then(() => {
 
   // Register manual hide toggle shortcut
   globalShortcut.register('CommandOrControl+Shift+H', () => {
-    if (!mainWindow) return;
-    isHiddenManually = !isHiddenManually;
-    if (isHiddenManually) {
-      isCurrentlyIgnoring = true;
-      mainWindow.setIgnoreMouseEvents(true, { forward: true });
-    }
-    mainWindow.webContents.send('core-event', {
-      type: 'manual_hide_toggle',
-      data: { isHidden: isHiddenManually }
-    });
+    toggleManualHide();
   });
 
   // Global Win+V fallback hotkey
   try {
     globalShortcut.register('Alt+V', () => {
-      if (mainWindow) {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        isHiddenManually = false;
+        syncWindowVisibility();
         mainWindow.webContents.send('core-event', { type: 'open_clipboard' });
       }
     });
@@ -283,7 +355,7 @@ app.whenReady().then(() => {
       if (isHiddenManually || islandBounds.isHidden) {
         if (!isCurrentlyIgnoring) {
           isCurrentlyIgnoring = true;
-          mainWindow.setIgnoreMouseEvents(true, { forward: true });
+          mainWindow.setIgnoreMouseEvents(true);
         }
         return;
       }
@@ -300,7 +372,11 @@ app.whenReady().then(() => {
 
   ipcMain.on('update-island-bounds', (event, bounds) => {
     if (bounds) {
+      const prevHidden = islandBounds.isHidden;
       islandBounds = { ...islandBounds, ...bounds };
+      if (prevHidden !== islandBounds.isHidden) {
+        syncWindowVisibility();
+      }
       const nextX = typeof bounds.xPct === 'number' ? bounds.xPct : windowLayout.xPct;
       const nextY = typeof bounds.yPct === 'number' ? bounds.yPct : windowLayout.yPct;
       const nextPosMode = typeof bounds.isPositioningMode === 'boolean'
@@ -395,16 +471,26 @@ app.whenReady().then(() => {
   });
 
   ipcMain.on('toggle-hide', () => {
-    if (!mainWindow) return;
-    isHiddenManually = !isHiddenManually;
-    mainWindow.webContents.send('core-event', {
-      type: 'manual_hide_toggle',
-      data: { isHidden: isHiddenManually }
-    });
+    toggleManualHide();
   });
 
   ipcMain.on('close-app', () => {
     app.quit();
+  });
+
+  ipcMain.on('relaunch-app', () => {
+    app.relaunch();
+    app.exit(0);
+  });
+
+  ipcMain.handle('get-safe-render', () => {
+    return renderSettings.safeRender;
+  });
+
+  ipcMain.handle('set-safe-render', (event, enable) => {
+    renderSettings = { safeRender: Boolean(enable) };
+    saveRenderSettings(renderSettings);
+    return renderSettings.safeRender;
   });
 
   // Autostart IPC handlers

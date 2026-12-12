@@ -24,7 +24,8 @@ import {
   ExternalLink,
   Move,
   RotateCcw,
-  Monitor
+  Monitor,
+  Shield
 } from 'lucide-react';
 
 export default function SettingsView({
@@ -38,6 +39,8 @@ export default function SettingsView({
 }) {
   const [activeTab, setActiveTab] = useState(initialTab || 'appearance');
   const [autoStart, setAutoStart] = useState(false);
+  const [safeRender, setSafeRender] = useState(true);
+  const [safeRenderDirty, setSafeRenderDirty] = useState(false);
   const [displays, setDisplays] = useState([]);
   const [isDraggingMiniMap, setIsDraggingMiniMap] = useState(false);
   const miniMapRef = useRef(null);
@@ -63,6 +66,10 @@ export default function SettingsView({
   useEffect(() => {
     window.dynislAPI?.getAutoStart?.().then((enabled) => {
       setAutoStart(Boolean(enabled));
+    }).catch(() => {});
+
+    window.dynislAPI?.getSafeRender?.().then((enabled) => {
+      if (typeof enabled === 'boolean') setSafeRender(enabled);
     }).catch(() => {});
 
     window.dynislAPI?.getAppVersion?.().then((res) => {
@@ -118,6 +125,16 @@ export default function SettingsView({
     setAutoStart(val);
     try {
       await window.dynislAPI?.setAutoStart?.(val);
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  const handleToggleSafeRender = async (val) => {
+    setSafeRender(val);
+    setSafeRenderDirty(true);
+    try {
+      await window.dynislAPI?.setSafeRender?.(val);
     } catch (e) {
       console.error(e);
     }
@@ -1009,6 +1026,56 @@ export default function SettingsView({
                 }}
                 activeColor="#38bdf8"
               />
+            </div>
+
+            {/* Safe Render (DWM Anti-Freeze) with iOS Toggle */}
+            <div
+              style={{
+                background: 'rgba(255, 255, 255, 0.05)',
+                border: '1px solid rgba(255, 255, 255, 0.1)',
+                borderRadius: '10px',
+                padding: '10px 12px',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '8px'
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: 1, paddingRight: '8px' }}>
+                  <Shield size={16} color="#22c55e" />
+                  <div>
+                    <div style={{ fontSize: '12.5px', fontWeight: '700' }}>
+                      Анти-фриз экрана (Безопасный рендер)
+                    </div>
+                    <div style={{ fontSize: '10px', color: 'rgba(255, 255, 255, 0.5)' }}>
+                      Отключает GPU DirectComposition, устраняя зависание экрана при раскрытии
+                    </div>
+                  </div>
+                </div>
+                <IosToggle
+                  checked={safeRender}
+                  onChange={handleToggleSafeRender}
+                  activeColor="#22c55e"
+                />
+              </div>
+              {safeRenderDirty && (
+                <button
+                  onClick={() => window.dynislAPI?.relaunchApp?.()}
+                  style={{
+                    alignSelf: 'flex-start',
+                    background: 'rgba(34, 197, 94, 0.18)',
+                    border: '1px solid rgba(34, 197, 94, 0.45)',
+                    color: '#86efac',
+                    borderRadius: '7px',
+                    padding: '4px 10px',
+                    fontSize: '10.5px',
+                    fontWeight: '700',
+                    cursor: 'pointer'
+                  }}
+                >
+                  Перезапустить для применения
+                </button>
+              )}
             </div>
 
             {/* Shortcuts help */}

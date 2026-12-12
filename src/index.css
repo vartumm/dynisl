@@ -47,7 +47,6 @@ html, body, #root {
               margin-top 0.4s cubic-bezier(0.22, 1.25, 0.36, 1),
               background 0.3s ease,
               box-shadow 0.35s ease;
-  will-change: width, height, transform, border-radius;
   transform-origin: top center;
 }
 
@@ -157,8 +156,7 @@ html, body, #root {
 .lyrics-line.inactive {
   font-size: 0.95rem;
   font-weight: 500;
-  color: rgba(255, 255, 255, 0.38);
-  filter: blur(0.3px);
+  color: rgba(255, 255, 255, 0.42);
 }
 
 .lyrics-line:hover {

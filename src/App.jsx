@@ -204,31 +204,48 @@ export default function App() {
     }
   }, [musicInfo?.PositionMs, musicInfo?.Status, musicInfo?.DurationMs, musicInfo?.PlaybackRate]);
 
-  // High-frequency continuous tick (30ms ~ 33fps) for butter-smooth position tracking
-  useEffect(() => {
-    if (musicInfo?.Status !== 'Playing' || musicInfo?.IsAd) {
-      return;
-    }
+  // High-frequency continuous tick (30ms ~ 33fps) only when time-synced lyrics/player UI is visible
+  const needsLivePosTick =
+    musicInfo?.Status === 'Playing' &&
+    !musicInfo?.IsAd &&
+    !isHidden &&
+    (activeView === 'idle' || activeView === 'music');
 
-    const interval = setInterval(() => {
-      const { posMs, perfTime, durationMs, playbackRate } = anchorRef.current;
+  useEffect(() => {
+    const computeAnchorPos = () => {
+      const { posMs, perfTime, durationMs, playbackRate, status } = anchorRef.current;
+      if (status !== 'Playing') return posMs;
       const rate = playbackRate || 1.0;
       const elapsed = (performance.now() - perfTime) * rate;
       let calculated = posMs + elapsed;
       if (durationMs > 0 && calculated > durationMs) {
         calculated = durationMs;
       }
-      setCurrentPosMs(calculated);
+      return calculated;
+    };
+
+    if (!needsLivePosTick) {
+      return;
+    }
+
+    setCurrentPosMs(computeAnchorPos());
+    const interval = setInterval(() => {
+      setCurrentPosMs(computeAnchorPos());
     }, 30);
 
     return () => clearInterval(interval);
-  }, [musicInfo?.Status, musicInfo?.IsAd, musicInfo?.PlaybackRate]);
+  }, [needsLivePosTick, musicInfo?.PlaybackRate]);
 
   // Compute comprehensive karaoke state (exact natural playback time without false offsets)
   const isMusicPlaying = musicInfo?.Status === 'Playing';
   const currentTimeSec = currentPosMs / 1000;
   const karaokeState = getKaraokeState(lyricsData, currentTimeSec, isMusicPlaying);
   const currentLyricLine = karaokeState.currentLine;
+
+  const autoHideFullscreenRef = useRef(settings.autoHideFullscreen);
+  autoHideFullscreenRef.current = settings.autoHideFullscreen;
+  const isManualHideRef = useRef(false);
+  const isFullscreenRef = useRef(false);
 
   // IPC Event listener from DynislCore
   useEffect(() => {
@@ -264,7 +281,6 @@ export default function App() {
 
         case 'notification':
           if (data) {
-            setCurrentNotification(data);
             setNotifications((prev) => {
               const item = {
                 ...data,
@@ -277,22 +293,34 @@ export default function App() {
               } catch {}
               return updated;
             });
-            setIsHidden(false);
-            setTimeout(() => {
-              setCurrentNotification((cur) => (cur?.id === data.id ? null : cur));
-            }, 6000);
+            const suppressPopup =
+              isManualHideRef.current ||
+              (autoHideFullscreenRef.current && isFullscreenRef.current);
+            if (!suppressPopup) {
+              setCurrentNotification(data);
+              setIsHidden(false);
+              setTimeout(() => {
+                setCurrentNotification((cur) => (cur?.id === data.id ? null : cur));
+              }, 6000);
+            }
           }
           break;
 
-        case 'fullscreen':
-          if (settings.autoHideFullscreen) {
-            setIsHidden(Boolean(data?.isFullscreen));
+        case 'fullscreen': {
+          const fs = Boolean(data?.isFullscreen);
+          isFullscreenRef.current = fs;
+          if (autoHideFullscreenRef.current) {
+            setIsHidden(fs || isManualHideRef.current);
           }
           break;
+        }
 
-        case 'manual_hide_toggle':
-          setIsHidden(Boolean(data?.isHidden));
+        case 'manual_hide_toggle': {
+          const manual = Boolean(data?.isHidden);
+          isManualHideRef.current = manual;
+          setIsHidden(manual);
           break;
+        }
 
         case 'layout_corrected':
           setLayoutFixData(data);
@@ -301,6 +329,7 @@ export default function App() {
 
         case 'win_v':
         case 'open_clipboard':
+          isManualHideRef.current = false;
           setActiveView('clipboard');
           setIsHidden(false);
           break;
@@ -326,7 +355,7 @@ export default function App() {
       unsubscribe?.();
       unsubNotifs?.();
     };
-  }, [settings.autoHideFullscreen]);
+  }, []);
 
   // Compute Active Theme
   const themeObj = ISLAND_THEMES[settings.themeId] || ISLAND_THEMES['liquid-glass'];
